@@ -88,6 +88,11 @@ export function UserService() {
                     query: t.Object({
                         state: t.String(),
                         code: t.String(),
+                        // GitHub now includes `iss` (issuer) in the OAuth callback
+                        // query (https://github.com/login/oauth). Without this the
+                        // strict query schema rejects the callback with
+                        // "Property 'iss' should not be provided".
+                        iss: t.Optional(t.String()),
                     })
                 })
                 .get('/profile', async ({ set, uid }) => {
