@@ -1,23 +1,24 @@
-import Editor from '@monaco-editor/react';
+import { Crepe } from '@milkdown/crepe';
+import '@milkdown/crepe/theme/common/style.css';
+import '@milkdown/crepe/theme/frame.css';
 import i18n from 'i18next';
 import _ from 'lodash';
-import {editor} from 'monaco-editor';
-import {Calendar} from 'primereact/calendar';
+import { Calendar } from 'primereact/calendar';
 import 'primereact/resources/primereact.css';
 import 'primereact/resources/themes/lara-light-indigo/theme.css';
-import React, {useCallback, useEffect, useRef, useState} from "react";
-import {Helmet} from "react-helmet";
-import {useTranslation} from "react-i18next";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Helmet } from "react-helmet";
+import { useTranslation } from "react-i18next";
 import Loading from 'react-loading';
-import {ShowAlertType, useAlert} from '../components/dialog';
-import {Checkbox, Input} from "../components/input";
-import {Markdown} from "../components/markdown";
-import {client} from "../main";
-import {headersWithAuth} from "../utils/auth";
-import {Cache, useCache} from '../utils/cache';
-import {siteName} from "../utils/constants";
-import {useColorMode} from "../utils/darkModeUtils";
+import { ShowAlertType, useAlert } from '../components/dialog';
+import { Checkbox, Input } from "../components/input";
+import { Markdown } from "../components/markdown";
+import { client } from "../main";
+import { headersWithAuth } from "../utils/auth";
+import { Cache, useCache } from '../utils/cache';
+import { siteName } from "../utils/constants";
 import mermaid from 'mermaid';
+import './writing.css';
 
 async function publish({
   title,
@@ -126,30 +127,32 @@ async function update({
   }
 }
 
-function uploadImage(file: File, onSuccess: (url: string) => void, showAlert: ShowAlertType) {
-  const t = i18n.t
-  client.storage.index
-    .post(
-      {
-        key: file.name,
-        file: file,
-      },
-      {
-        headers: headersWithAuth(),
-      }
-    )
-    .then(({ data, error }) => {
-      if (error) {
-        showAlert(t("upload.failed", { error: error.value }));
-      }
-      if (data) {
-        onSuccess(data);
-      }
-    })
-    .catch((e: any) => {
-      console.error(e);
-      showAlert(t("upload.failed", { error: e.message }));
-    });
+// 上传图片到图床，返回图片 URL（供编辑器调用）
+function uploadImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    client.storage.index
+      .post(
+        {
+          key: file.name,
+          file: file,
+        },
+        {
+          headers: headersWithAuth(),
+        }
+      )
+      .then(({ data, error }) => {
+        if (error) {
+          reject(new Error(error.value as string));
+        } else if (data) {
+          resolve(data);
+        } else {
+          reject(new Error("empty response"));
+        }
+      })
+      .catch((e: any) => {
+        reject(e instanceof Error ? e : new Error(String(e)));
+      });
+  });
 }
 
 
@@ -157,9 +160,10 @@ function uploadImage(file: File, onSuccess: (url: string) => void, showAlert: Sh
 // 写作页面
 export function WritingPage({ id }: { id?: number }) {
   const { t } = useTranslation();
-  const colorMode = useColorMode();
   const cache = Cache.with(id);
-  const editorRef = useRef<editor.IStandaloneCodeEditor>();
+  const editorRootRef = useRef<HTMLDivElement>(null);
+  const crepeRef = useRef<Crepe | null>(null);
+  const pendingContentRef = useRef<string | null>(null);
   const [title, setTitle] = cache.useCache("title", "");
   const [summary, setSummary] = cache.useCache("summary", "");
   const [tags, setTags] = cache.useCache("tags", "");
@@ -223,69 +227,68 @@ export function WritingPage({ id }: { id?: number }) {
     }
   }
 
-
-  const handlePaste = async (event: React.ClipboardEvent<HTMLDivElement>) => {
-    // Access the clipboard data using event.clipboardData
-    const clipboardData = event.clipboardData;
-    // only if clipboard payload is file
-    if (clipboardData.files.length === 1) {
-      const editor = editorRef.current;
-      if (!editor) return;
-      editor.trigger(undefined, "undo", undefined);
-      setUploading(true)
-      const myfile = clipboardData.files[0] as File;
-      uploadImage(myfile, (url) => {
-        const selection = editor.getSelection();
-        if (!selection) return;
-        editor.executeEdits(undefined, [{
-          range: selection,
-          text: `![${myfile.name}](${url})\n`,
-        }]);
-        setUploading(false)
-      }, showAlert);
-    }
-  };
-
-  function UploadImageButton() {
-    const { showAlert, AlertUI } = useAlert();
-    const uploadRef = useRef<HTMLInputElement>(null);
-    const t = i18n.t
-    const upChange = (event: any) => {
-      for (let i = 0; i < event.currentTarget.files.length; i++) {
-        const file = event.currentTarget.files[i]; ///获得input的第一个图片
-        if (file.size > 5 * 1024000) {
-          showAlert(t("upload.failed$size", { size: 5 }))
-          uploadRef.current!.value = "";
-        } else {
-          const editor = editorRef.current;
-          if (!editor) return;
-          const selection = editor.getSelection();
-          if (!selection) return;
-          setUploading(true)
-          uploadImage(file, (url) => {
-            setUploading(false)
-            editor.executeEdits(undefined, [{
-              range: selection,
-              text: `![${file.name}](${url})\n`,
-            }]);
-          }, showAlert);
+  // 创建 Milkdown Crepe 编辑器（所见即所得，输出 Markdown）
+  useEffect(() => {
+    const root = editorRootRef.current;
+    if (!root) return;
+    let cancelled = false;
+    let crepe: Crepe | null = null;
+    const init = async () => {
+      crepe = new Crepe({
+        root,
+        defaultValue: content,
+        featureConfigs: {
+          [Crepe.Feature.ImageBlock]: {
+            // 粘贴 / 拖拽 / 插入图片时走图床上传，返回 URL 后由编辑器插入
+            onUpload: async (file: File) => {
+              if (file.size > 5 * 1024000) {
+                showAlert(i18n.t("upload.failed$size", { size: 5 }));
+                throw new Error("file too large");
+              }
+              setUploading(true);
+              try {
+                return await uploadImage(file);
+              } catch (e: any) {
+                console.error(e);
+                showAlert(i18n.t("upload.failed", { error: e?.message ?? String(e) }));
+                throw e;
+              } finally {
+                setUploading(false);
+              }
+            },
+          },
+        },
+      });
+      crepe.on((listener) => {
+        listener.markdownUpdated((_, markdown) => {
+          cache.set("content", markdown);
+          setContent(markdown);
+        });
+      });
+      await crepe.create();
+      if (cancelled) {
+        crepe.destroy();
+        return;
+      }
+      crepeRef.current = crepe;
+      // 编辑已有文章时，文章内容可能在编辑器创建前就加载好了，先排队等编辑器就绪再写入
+      if (pendingContentRef.current != null) {
+        const md = pendingContentRef.current;
+        pendingContentRef.current = null;
+        if (crepe.getMarkdown().trim() === "") {
+          crepe.setMarkdown(md);
         }
       }
     };
-    return (
-      <button onClick={() => uploadRef.current?.click()}>
-        <input
-          ref={uploadRef}
-          onChange={upChange}
-          className="hidden"
-          type="file"
-          accept="image/gif,image/jpeg,image/jpg,image/png"
-        />
-        <i className="ri-image-add-line" />
-        <AlertUI />
-      </button>
-    )
-  }
+    init();
+    return () => {
+      cancelled = true;
+      if (crepe) crepe.destroy();
+      crepeRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (id) {
       client
@@ -299,7 +302,17 @@ export function WritingPage({ id }: { id?: number }) {
             if (tags == "" && data.hashtags)
               setTags(data.hashtags.map(({ name }) => `#${name}`).join(" "));
             if (alias == "" && data.alias) setAlias(data.alias);
-            if (content == "") setContent(data.content);
+            if (content == "") {
+              setContent(data.content);
+              // 把文章内容写进编辑器；编辑器还没就绪就先排队
+              if (crepeRef.current) {
+                if (crepeRef.current.getMarkdown().trim() === "") {
+                  crepeRef.current.setMarkdown(data.content);
+                }
+              } else {
+                pendingContentRef.current = data.content;
+              }
+            }
             if (summary == "") setSummary(data.summary);
             setListed(data.listed === 1);
             setDraft(data.draft === 1);
@@ -317,7 +330,7 @@ export function WritingPage({ id }: { id?: number }) {
       mermaid.run({
         suppressErrors: true,
         nodes: document.querySelectorAll("pre.mermaid_default")
-      }).then(()=>{
+      }).then(() => {
         mermaid.initialize({
           startOnLoad: false,
           theme: "dark",
@@ -428,54 +441,7 @@ export function WritingPage({ id }: { id?: number }) {
               </div>
               <div className={`grid grid-cols-1 ${preview === 'comparison' ? "sm:grid-cols-2" : ""}`}>
                 <div className={"flex flex-col " + (preview === 'preview' ? "hidden" : "")}>
-                  <div className="flex flex-row justify-start mb-2">
-                    <UploadImageButton />
-                  </div>
-                  <div
-                    className={"relative"}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const editor = editorRef.current;
-                      if (!editor) return;
-                      for (let i = 0; i < e.dataTransfer.files.length; i++) {
-                        const selection = editor.getSelection();
-                        if (!selection) return;
-                        const file = e.dataTransfer.files[i];
-                        setUploading(true)
-                        uploadImage(file, (url) => {
-                          setUploading(false)
-                          editor.executeEdits(undefined, [{
-                            range: selection,
-                            text: `![${file.name}](${url})\n`,
-                          }]);
-                        }, showAlert);
-                      }
-                    }}
-                    onPaste={handlePaste}
-                  >
-                    <Editor
-                      onMount={(editor, _) => {
-                        editorRef.current = editor
-                      }}
-                      height="600px"
-                      defaultLanguage="markdown"
-                      className=""
-                      value={content}
-                      // onPaste={handlePaste}
-                      onChange={(data, _) => {
-                        cache.set("content", data ?? "");
-                        setContent(data ?? "");
-                      }}
-                      theme={colorMode === "dark" ? "vs-dark" : "light"}
-                      options={{
-                        wordWrap: "on",
-                        fontSize: 14,
-                        lineNumbers: "off",
-                        dragAndDrop: true,
-                        pasteAs: { enabled: false }
-                      }}
-                    />
-                  </div>
+                  <div ref={editorRootRef} className="milkdown-editor min-h-[600px]" />
                 </div>
                 <div
                   className={"px-4 h-[600px] overflow-y-scroll " + (preview !== 'edit' ? "" : "hidden")}
@@ -521,4 +487,3 @@ export function WritingPage({ id }: { id?: number }) {
 
   );
 }
-

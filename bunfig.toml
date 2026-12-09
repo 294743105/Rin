@@ -1,0 +1,6 @@
+# Bun 安装使用传统 hoisted 布局（所有依赖提升到顶层 node_modules），
+# 这样 TypeScript 才能解析传递依赖（unified、@sinclair/typebox 等）。
+# Bun 1.4 默认的 isolated 布局会把传递依赖藏在 node_modules/.bun 里，
+# tsc 解析不到，会导致构建失败。
+[install]
+linker = "hoisted"
