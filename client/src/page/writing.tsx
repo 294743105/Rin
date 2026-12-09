@@ -1,12 +1,14 @@
-import { Crepe } from '@milkdown/crepe';
-import '@milkdown/crepe/theme/common/style.css';
-import '@milkdown/crepe/theme/frame.css';
+import { Editor } from '@bytemd/react';
+import gfm from '@bytemd/plugin-gfm';
+import highlight from '@bytemd/plugin-highlight';
+import zhHans from 'bytemd/locales/zh_Hans.json';
+import 'bytemd/dist/index.css';
 import i18n from 'i18next';
 import _ from 'lodash';
 import { Calendar } from 'primereact/calendar';
 import 'primereact/resources/primereact.css';
 import 'primereact/resources/themes/lara-light-indigo/theme.css';
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Helmet } from "react-helmet";
 import { useTranslation } from "react-i18next";
 import Loading from 'react-loading';
@@ -19,6 +21,10 @@ import { Cache, useCache } from '../utils/cache';
 import { siteName } from "../utils/constants";
 import mermaid from 'mermaid';
 import './writing.css';
+
+// ByteMD 插件（模块级常量，避免每次渲染重建导致编辑器重置）：
+// gfm = GitHub 风格 Markdown（表格/删除线/任务列表），highlight = 代码块高亮
+const plugins = [gfm(), highlight()];
 
 async function publish({
   title,
@@ -161,9 +167,6 @@ function uploadImage(file: File): Promise<string> {
 export function WritingPage({ id }: { id?: number }) {
   const { t } = useTranslation();
   const cache = Cache.with(id);
-  const editorRootRef = useRef<HTMLDivElement>(null);
-  const crepeRef = useRef<Crepe | null>(null);
-  const pendingContentRef = useRef<string | null>(null);
   const [title, setTitle] = cache.useCache("title", "");
   const [summary, setSummary] = cache.useCache("summary", "");
   const [tags, setTags] = cache.useCache("tags", "");
@@ -227,67 +230,29 @@ export function WritingPage({ id }: { id?: number }) {
     }
   }
 
-  // 创建 Milkdown Crepe 编辑器（所见即所得，输出 Markdown）
-  useEffect(() => {
-    const root = editorRootRef.current;
-    if (!root) return;
-    let cancelled = false;
-    let crepe: Crepe | null = null;
-    const init = async () => {
-      crepe = new Crepe({
-        root,
-        defaultValue: content,
-        featureConfigs: {
-          [Crepe.Feature.ImageBlock]: {
-            // 粘贴 / 拖拽 / 插入图片时走图床上传，返回 URL 后由编辑器插入
-            onUpload: async (file: File) => {
-              if (file.size > 5 * 1024000) {
-                showAlert(i18n.t("upload.failed$size", { size: 5 }));
-                throw new Error("file too large");
-              }
-              setUploading(true);
-              try {
-                return await uploadImage(file);
-              } catch (e: any) {
-                console.error(e);
-                showAlert(i18n.t("upload.failed", { error: e?.message ?? String(e) }));
-                throw e;
-              } finally {
-                setUploading(false);
-              }
-            },
-          },
-        },
-      });
-      crepe.on((listener) => {
-        listener.markdownUpdated((_, markdown) => {
-          cache.set("content", markdown);
-          setContent(markdown);
-        });
-      });
-      await crepe.create();
-      if (cancelled) {
-        crepe.destroy();
-        return;
-      }
-      crepeRef.current = crepe;
-      // 编辑已有文章时，文章内容可能在编辑器创建前就加载好了，先排队等编辑器就绪再写入
-      if (pendingContentRef.current != null) {
-        const md = pendingContentRef.current;
-        pendingContentRef.current = null;
-        if (crepe.getMarkdown().trim() === "") {
-          crepe.setMarkdown(md);
+  // ByteMD 图片上传：工具栏图片按钮 / 粘贴 / 拖拽都会调这里，逐个传图床，返回 URL 后由编辑器插入
+  const handleUploadImages = useCallback(async (files: File[]) => {
+    const results: { url: string; alt: string }[] = [];
+    setUploading(true);
+    try {
+      for (const file of files) {
+        if (file.size > 5 * 1024000) {
+          showAlert(i18n.t("upload.failed$size", { size: 5 }));
+          continue;
+        }
+        try {
+          const url = await uploadImage(file);
+          results.push({ url, alt: file.name });
+        } catch (e: any) {
+          console.error(e);
+          showAlert(i18n.t("upload.failed", { error: e?.message ?? String(e) }));
         }
       }
-    };
-    init();
-    return () => {
-      cancelled = true;
-      if (crepe) crepe.destroy();
-      crepeRef.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    } finally {
+      setUploading(false);
+    }
+    return results;
+  }, [showAlert]);
 
   useEffect(() => {
     if (id) {
@@ -303,15 +268,8 @@ export function WritingPage({ id }: { id?: number }) {
               setTags(data.hashtags.map(({ name }) => `#${name}`).join(" "));
             if (alias == "" && data.alias) setAlias(data.alias);
             if (content == "") {
+              // ByteMD 是受控组件，content 状态一变编辑器就同步显示，不用手动写回
               setContent(data.content);
-              // 把文章内容写进编辑器；编辑器还没就绪就先排队
-              if (crepeRef.current) {
-                if (crepeRef.current.getMarkdown().trim() === "") {
-                  crepeRef.current.setMarkdown(data.content);
-                }
-              } else {
-                pendingContentRef.current = data.content;
-              }
             }
             if (summary == "") setSummary(data.summary);
             setListed(data.listed === 1);
@@ -441,7 +399,21 @@ export function WritingPage({ id }: { id?: number }) {
               </div>
               <div className={`grid grid-cols-1 ${preview === 'comparison' ? "sm:grid-cols-2" : ""}`}>
                 <div className={"flex flex-col " + (preview === 'preview' ? "hidden" : "")}>
-                  <div ref={editorRootRef} className="milkdown-editor min-h-[600px]" />
+                  {/* ByteMD：直接编辑 Markdown 源码（带格式工具栏），存什么就是什么，首页渲染不会走样 */}
+                  <div className="bytemd-editor-wrap">
+                    <Editor
+                      value={content}
+                      plugins={plugins}
+                      onChange={(v) => {
+                        cache.set("content", v);
+                        setContent(v);
+                      }}
+                      uploadImages={handleUploadImages}
+                      mode="split"
+                      locale={zhHans}
+                      editorConfig={{ lineWrapping: true }}
+                    />
+                  </div>
                 </div>
                 <div
                   className={"px-4 h-[600px] overflow-y-scroll " + (preview !== 'edit' ? "" : "hidden")}

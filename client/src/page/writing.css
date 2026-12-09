@@ -1,42 +1,74 @@
-/* Milkdown Crepe 编辑器在 Rin 写作页的样式适配 */
+/* ByteMD 编辑器在 Rin 写作页的样式适配 */
 
-/* 让编辑器背景透明，融入 Rin 的卡片背景 */
-.milkdown-editor .milkdown {
-  --crepe-color-background: transparent;
+/* 编辑器高度和右侧预览窗一致 */
+.bytemd-editor-wrap .bytemd {
+  height: 600px;
+  border-radius: 12px;
 }
 
-/* 深色模式：沿用 Crepe 官方 frame-dark 主题的配色变量 */
-html[data-color-mode="dark"] .milkdown-editor .milkdown {
-  --crepe-color-background: transparent;
-  --crepe-color-on-background: #e6e6e6;
-  --crepe-color-surface: #121212;
-  --crepe-color-surface-low: #1c1c1c;
-  --crepe-color-on-surface: #d1d1d1;
-  --crepe-color-on-surface-variant: #a9a9a9;
-  --crepe-color-outline: #757575;
-  --crepe-color-primary: #b5b5b5;
-  --crepe-color-secondary: #4d4d4d;
-  --crepe-color-on-secondary: #d6d6d6;
-  --crepe-color-inverse: #e5e5e5;
-  --crepe-color-on-inverse: #2a2a2a;
-  --crepe-color-inline-code: #ff6666;
-  --crepe-color-error: #ff6666;
-  --crepe-color-hover: #232323;
-  --crepe-color-selected: #2f2f2f;
-  --crepe-color-inline-area: #2b2b2b;
-  --crepe-shadow-1:
-    0px 1px 2px 0px rgba(255, 255, 255, 0.3),
-    0px 1px 3px 1px rgba(255, 255, 255, 0.15);
-  --crepe-shadow-2:
-    0px 1px 2px 0px rgba(255, 255, 255, 0.3),
-    0px 2px 6px 2px rgba(255, 255, 255, 0.15);
+/* 只用 ByteMD 写 Markdown 源码，预览用 Rin 自己的 Markdown 组件（和文章页渲染完全一致），
+   所以隐藏 ByteMD 自带的预览窗，编辑区占满宽度 */
+.bytemd-editor-wrap .bytemd-preview {
+  display: none !important;
+}
+
+.bytemd-editor-wrap .bytemd-editor {
+  width: 100% !important;
 }
 
 /* 手机上编辑器不溢出，图片不超过容器宽度 */
-.milkdown-editor {
+.bytemd-editor-wrap {
   overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
-.milkdown-editor .milkdown img {
+.bytemd-editor-wrap .bytemd img {
   max-width: 100%;
+}
+
+/* 深色模式：ByteMD 默认是浅色，把工具栏 / 编辑区 / 状态栏改成深色，跟 Rin 的 data-color-mode 走 */
+html[data-color-mode="dark"] .bytemd-editor-wrap .bytemd {
+  color: #d1d1d1;
+  border-color: #3a3a3a;
+  background-color: transparent;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .bytemd-toolbar {
+  background-color: #1c1c1c;
+  border-bottom-color: #3a3a3a;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .bytemd-toolbar-icon {
+  color: #d1d1d1;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .bytemd-toolbar-icon:hover {
+  background-color: #2b2b2b;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .bytemd-status {
+  border-top-color: #3a3a3a;
+  color: #a9a9a9;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .CodeMirror {
+  background: transparent;
+  color: #e6e6e6;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .CodeMirror-cursor {
+  border-left-color: #e6e6e6;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .CodeMirror-selected {
+  background: #2f2f2f;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .CodeMirror-gutters {
+  background-color: transparent;
+  border-right-color: #3a3a3a;
+}
+
+html[data-color-mode="dark"] .bytemd-editor-wrap .CodeMirror pre.CodeMirror-placeholder {
+  color: #757575;
 }
